@@ -1,429 +1,166 @@
-import React, { useEffect, useRef, useState } from 'react';
-import Logo from "/images/knownPersonGameLogo.png";
-import characters from "./characters.json"; // <-- zamiast words.json
+import { useEffect, useRef, useState } from 'react'
+import Logo from '/images/knownPersonGameLogo.png'
+import characters from './characters.json'
 
-function shuffle(array) {
-  const a = array.slice();
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
+const cards = new Map(characters.map(({ name, forbidden }) => [name, forbidden]))
+const names = [...cards.keys()]
+import { gameReducer, makeDeck, newGame, shuffle } from './game'
+
+const icons = {
+  people: 'M15 20v-2a6 5 0 0 0-12 0v2 M9 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 1 0 0 7 M16 4q6 3 0 6 M18 14q4 1 3 6',
+  clock: 'M12 5a8 8 0 1 0 .01 0 M10 2h4 M12 9v4l3 2 M18 7l2-2',
+  shuffle: 'M3 6h2c6 0 8 12 14 12h2m-3-3 3 3-3 3 M3 18h2q2 0 5-4 M14 10q3-4 5-4h2m-3-3 3 3-3 3',
+  arrow: 'M4 12h16m-7-7 7 7-7 7',
+  plus: 'M5 12h14M12 5v14',
+}
+function Icon({ id }) {
+  return <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[id]} /></svg>
+}
+
+function Teams({ teams, scores, active }) {
+  return <div className="pair">
+    {teams.map((names, i) => <div key={i} className={'team ' + (active === i ? 'active' : '')}>
+      <h3>Drużyna {'AB'[i]}</h3>
+      {scores && <b>{scores[i]}</b>}
+      {active == null && <p>{names.join(', ') || '—'}</p>}
+    </div>)}
+  </div>
+}
+
+function Setup({ players, setPlayers, seconds, setSeconds, start }) {
+  const [name, setName] = useState('')
+  const input = useRef(null)
+  const teams = [0, 1].map(i => players.filter(p => p.team === i).map(p => p.name))
+  const ready = teams.every(t => t.length) && teams.flat().length === players.length
+
+  function add(event) {
+    event.preventDefault()
+    if (!name.trim()) return
+    const team = ready ? Number(teams[0].length > teams[1].length) : null
+    setPlayers([...players, { name: name.trim(), team }])
+    setName('')
+    input.current.focus()
   }
-  return a;
+  function draw() {
+    setPlayers(shuffle(players).map((p, i) => ({ ...p, team: i % 2 })))
+  }
+
+  return <div className="setup">
+    <section className="panel stack">
+      <h2><Icon id="people" /> Gracze <small>{players.length}</small></h2>
+      <form onSubmit={add}>
+        <input ref={input} placeholder="Imię gracza" aria-label="Imię gracza" autoComplete="off"
+          value={name} onChange={e => setName(e.target.value)} />
+        <button className="yellow" disabled={!name.trim()}><Icon id="plus" />Dodaj</button>
+      </form>
+      <div className="chips">
+        {players.map((p, i) => <button key={i} aria-label={'Usuń ' + p.name}
+          onClick={() => setPlayers(players.filter((_, j) => i !== j))}>{p.name} ×</button>)}
+        {!players.length && <p>Dodaj co najmniej 2 osoby.</p>}
+      </div>
+      <button disabled={players.length < 2} onClick={draw}><Icon id="shuffle" />{ready ? 'Losuj ponownie' : 'Wylosuj drużyny'}</button>
+      <Teams teams={teams} />
+    </section>
+    <section className="panel stack">
+      <h2><Icon id="clock" /> Czas tury</h2>
+      <div className="times">{[60, 90, 120].map(s =>
+        <button key={s} aria-pressed={seconds === s} onClick={() => setSeconds(s)}>{s} s</button>)}</div>
+      <div className="rules">
+        <h3>Jak grać?</h3>
+        <p>Opisz postać bez podawania jej imienia, nazwiska ani <strong>3 zakazanych słów</strong>. Każdy podpowiada raz.</p>
+        <div><strong>+2</strong> Odgadnięte <strong>−1</strong> Pominięte</div>
+      </div>
+      <button className="primary" disabled={!ready} onClick={() => start(teams)}>Rozpocznij grę <Icon id="arrow" /></button>
+    </section>
+  </div>
+}
+
+function Match({ game, send, back, replay }) {
+  const { teams, scores, turns, turn, phase, remaining, duration, deck, history } = game
+  const player = turns[turn]
+  const playing = phase === 'playing'
+  const difference = scores[0] - scores[1]
+  return <section className="panel stack match">
+    {player ? <h2>Tura {turn + 1} z {turns.length} · {player.name}</h2>
+      : <h2>{difference ? 'Wygrywa drużyna ' + (difference > 0 ? 'A' : 'B') + '!' : 'Remis!'}</h2>}
+    <Teams teams={teams} scores={scores} active={player?.team} />
+    {phase === 'ready' ? <>
+      <p>Przekaż urządzenie osobie, która podpowiada.</p>
+      <button className="primary" onClick={() => send('play')}>Zaczynam · {duration / 1000} s <Icon id="arrow" /></button>
+    </> : phase === 'finished' ?
+      <button className="primary" onClick={replay}>Zagraj ponownie</button> : <>
+      <div className={remaining <= 10000 ? 'timer urgent' : 'timer'}>
+        <progress value={remaining} max={duration} aria-label="Pozostały czas" />
+        {Math.ceil(remaining / 1000)} s
+      </div>
+      <div className="card" aria-live="polite" aria-atomic="true">
+        {playing ? <>
+          <h3>{deck[0]}</h3>
+          <p>Zakazane słowa</p>
+          <ul>{cards.get(deck[0]).map(word => <li key={word}>{word}</li>)}</ul>
+        </> : <h3>Pauza</h3>}
+      </div>
+      <div className="pair actions">
+        <button disabled={!playing} className="green" onClick={() => send('correct')}>Odgadnięte +2</button>
+        <button disabled={!playing} className="yellow" onClick={() => send('skip')}>Pomiń −1</button>
+      </div>
+      <div className="pair">
+        <button onClick={() => send(playing ? 'pause' : 'play')}>{playing ? 'Pauza' : 'Wznów'}</button>
+        <button onClick={() => send('end')}>Zakończ turę</button>
+      </div>
+    </>}
+    <details>
+      <summary>Historia gry ({history.length})</summary>
+      <ol>{history.map((h, i) => <li key={history.length - i}>
+        {'AB'[h.team]} · {h.name} — {h.type === 'end' ? 'koniec tury' : h.word}
+        {h.points && <strong>{h.points > 0 ? '+2' : '−1'}</strong>}
+      </li>)}</ol>
+    </details>
+    <button className="link" onClick={back}>Powrót do ustawień</button>
+  </section>
 }
 
 export default function KnownPersonGame() {
-  // game setup state
-  const [players, setPlayers] = useState([]); 
-  const [nameInput, setNameInput] = useState('');
-  const [roundSeconds, setRoundSeconds] = useState(60);
-  const [showSetup, setShowSetup] = useState(true);
-  const [waitingForReady, setWaitingForReady] = useState(false);
+  const [players, setPlayers] = useState([])
+  const [seconds, setSeconds] = useState(60)
+  const [game, setGame] = useState(null)
+  const [unused, setUnused] = useState(() => makeDeck(names))
+  const deadline = game?.phase === 'playing' ? game.deadline : null
+  const last = game?.deck.length === 1 ? game.deck[0] : null
 
-  // game play state
-  const [charactersList, setCharactersList] = useState(() => shuffle(characters));
-  const [charIndex, setCharIndex] = useState(0);
-  const [running, setRunning] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(roundSeconds);
-  const [scores, setScores] = useState([0, 0]);
-  const [currentTeamTurn, setCurrentTeamTurn] = useState(0);
-  const [currentPlayerIndex, setCurrentPlayerIndex] = useState([0,0]);
-  const timerRef = useRef(null);
-  const [history, setHistory] = useState([]);
-  const [turnsPlayed, setTurnsPlayed] = useState(0);
-  const [gameOver, setGameOver] = useState(false);
-  const [turnsByPlayer, setTurnsByPlayer] = useState({});
+  function send(type) {
+    const now = Date.now()
+    const refill = last ? makeDeck(names, last) : null
+    setGame(current => gameReducer(current, { type, now, refill }))
+  }
 
   useEffect(() => {
-    setTimeLeft(roundSeconds);
-  }, [roundSeconds]);
-
-  useEffect(() => {
-    if (running) {
-      timerRef.current = setInterval(() => {
-        setTimeLeft(t => {
-          if (t <= 1) {
-            clearInterval(timerRef.current);
-            endRound();
-            return 0;
-          }
-          return t - 1;
-        });
-      }, 1000);
-      return () => clearInterval(timerRef.current);
+    if (!deadline) return
+    const refill = last ? makeDeck(names, last) : null
+    function tick() {
+      const now = Date.now()
+      setGame(current => current?.deadline === deadline && current.phase === 'playing'
+        ? gameReducer(current, { type: 'tick', now, refill }) : current)
     }
-  }, [running]);
-  
-  function addPlayer() {
-    const name = nameInput.trim();
-    if (!name) return;
-    setPlayers(p => [...p, { name }]);
-    setNameInput('');
+    const timer = setInterval(tick, 100)
+    return () => clearInterval(timer)
+  }, [deadline, last])
+
+  function back() {
+    const shown = ['playing', 'paused'].includes(game.phase)
+    setUnused(shown ? (last ? makeDeck(names, last) : game.deck.slice(1)) : game.deck)
+    setGame(null)
   }
 
-  function removePlayer(i) {
-    setPlayers(p => p.filter((_, idx) => idx !== i));
-  }
-
-  function randomizeTeams() {
-    const shuffled = shuffle(players);
-    const half = Math.ceil(shuffled.length / 2);
-    const newPlayers = shuffled.map((p, idx) => ({ ...p, team: idx < half ? 0 : 1 }));
-    setPlayers(newPlayers);
-  }
-
-  function playersByTeam(team) {
-    return players.filter(p => p.team === team);
-  }
-
-  function startGame() {
-    if (playersByTeam(0).length === 0 || playersByTeam(1).length === 0) {
-      alert('Obie drużyny muszą mieć przynajmniej jednego gracza.');
-      return;
-    }
-    setCharactersList(shuffle(characters));
-    setCharIndex(0);
-    setScores([0,0]);
-    setCurrentTeamTurn(0);
-    setCurrentPlayerIndex([0,0]);
-    setTimeLeft(roundSeconds);
-    setHistory([]);
-    setShowSetup(false);
-    setWaitingForReady(true);
-    setGameOver(false);
-    setTurnsPlayed(0);
-  }
-
-  function markReady() {
-    setTimeLeft(roundSeconds);
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    setWaitingForReady(false);
-    setRunning(true);
-  }
-
-  function backToSetup() {
-    clearInterval(timerRef.current);
-    setRunning(false);
-    setShowSetup(true);
-    setWaitingForReady(false);
-    setGameOver(false);
-  }
-
-  function endRound() {
-    // stop timer, switch team and advance player pointer for team whose turn ended
-    setRunning(false);
-    setHistory(h => [...h, { type: 'round_end', team: currentTeamTurn, timeLeft }]);
-    // const currentPlayer = curPlayerForTeam(currentTeamTurn);
-    setTurnsPlayed(t => {
-      const newTurns = t + 1;
-      if (newTurns >= players.length) {
-        setGameOver(true);
-      }
-      return newTurns;
-    });
-   // advance player index for current team
-    setCurrentPlayerIndex(([a,b]) => {
-      const teamPlayers = playersByTeam(currentTeamTurn);
-      const nextIdx = (currentTeamTurn === 0 ? a : b) + 1;
-      if (currentTeamTurn === 0) return [nextIdx % Math.max(1, teamPlayers.length), b];
-      return [a, nextIdx % Math.max(1, teamPlayers.length)];
-    });
-    // switch team
-    setCurrentTeamTurn(t => 1 - t);
-    setWaitingForReady(true);
-    nextCharacter();
-  }
-
-  function nextCharacter() {
-    setCharactersList(c => {
-      if (charIndex + 1 >= c.length) {
-        const reshuffled = shuffle(characters.concat(c));
-        setCharIndex(0);
-        return reshuffled;
-      }
-      return c;
-    });
-    setCharIndex(i => (i + 1) % Math.max(1, charactersList.length));
-  }
-
-  function handleCorrect() {
-    setScores(s => {
-      const copy = s.slice();
-      copy[currentTeamTurn] += 2;
-      return copy;
-    });
-    setHistory(h => [...h, { type: 'correct', team: currentTeamTurn, character: charactersList[charIndex] }]);
-    nextCharacter();
-  }
-
-  function handleSkip() {
-    setScores(s => {
-      const copy = s.slice();
-      copy[currentTeamTurn] -= 1;
-      return copy;
-    });
-    setHistory(h => [...h, { type: 'skip', team: currentTeamTurn, character: charactersList[charIndex] }]);
-    nextCharacter();
-  }
-
-  function toggleRunning() {
-    if (running) {
-      clearInterval(timerRef.current);
-      setRunning(false);
-    } else {
-      setRunning(true);
-    }
-  }
-
-  function manualNextTurn() {
-    // allow players to end early and pass turn
-    clearInterval(timerRef.current);
-    endRound();
-  }
-
-  const team0 = playersByTeam(0);
-  const team1 = playersByTeam(1);
-  const curPlayerForTeam = (team) => {
-    const list = playersByTeam(team);
-    if (!list.length) return { name: '—' };
-    const idx = team === 0 ? currentPlayerIndex[0] : currentPlayerIndex[1];
-    return list[idx % list.length];
-  };
-
-  const currentChar = charactersList[charIndex];
-
-  return (
-    <div className="min-h-screen flex justify-center items-center bg-gray-50 p-6">
-      <div className="max-w-4xl w-full mx-auto">
-        <header className="mb-6">
-          <img src={Logo} alt="Logo Game" className="mx-auto mb-4 w-24 h-24 object-contain" />
-          {showSetup && (
-            <>
-              <h1 className="text-3xl font-bold">Gra: "Zgadnij postać"</h1>
-              <p className="text-sm text-gray-600 mt-1">
-                Opisz znaną postać, ale NIE używaj 3 zakazanych słów!
-              </p>
-            </>
-          )}
-        </header>
-
-        {showSetup && (
-    <div className="bg-white p-4 rounded-2xl shadow">
-      <h2 className="font-semibold mb-2">Gracze i drużyny</h2>
-      <div className="flex gap-2 mb-3">
-        <input
-          className="flex-1 p-2 border rounded"
-          placeholder="Imię gracza"
-          value={nameInput}
-          onChange={e => setNameInput(e.target.value)}
-        />
-        <button
-          className="p-2 bg-blue-600 text-white rounded"
-          onClick={addPlayer}
-        >
-          Dodaj
-        </button>
-      </div>
-
-      <div className="mb-4">
-        <h3 className="font-medium">Lista graczy:</h3>
-        <ul className="mt-2 space-y-1">
-          {players.map((p, i) => (
-            <li key={i} className="flex justify-between items-center">
-              <span>{p.name}</span>
-              <button
-                className="text-sm text-red-600"
-                onClick={() => removePlayer(i)}
-              >
-                usuń
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="flex gap-4">
-        <div className="flex-1">
-          <h3 className="font-medium">Drużyna A</h3>
-          <ul className="mt-2 space-y-1">
-            {team0.map((p, i) => (
-              <li key={i} className="flex justify-between items-center">
-                <span>{p.name}</span>
-                <button
-                  className="text-sm text-red-600"
-                  onClick={() => removePlayer(players.indexOf(p))}
-                >
-                  usuń
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div className="flex-1">
-          <h3 className="font-medium">Drużyna B</h3>
-          <ul className="mt-2 space-y-1">
-            {team1.map((p, i) => (
-              <li key={i} className="flex justify-between items-center">
-                <span>{p.name}</span>
-                <button
-                  className="text-sm text-red-600"
-                  onClick={() => removePlayer(players.indexOf(p))}
-                >
-                  usuń
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-
-      <button
-        className="mt-4 px-4 py-2 bg-purple-600 text-white rounded"
-        onClick={randomizeTeams}
-      >
-        Wylosuj drużyny
-      </button>
-
-      <div className="mt-4">
-        <h3 className="font-medium">Czas trwania rundy</h3>
-        <div className="flex gap-2 mt-2">
-          {[60, 90, 120].map(s => (
-            <button
-              key={s}
-              className={`px-3 py-1 rounded ${
-                roundSeconds === s ? 'bg-green-600 text-white' : 'border'
-              }`}
-              onClick={() => setRoundSeconds(s)}
-            >
-              {s}s
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-4">
-        <button
-          className="px-4 py-2 bg-indigo-600 text-white rounded mr-2"
-          onClick={startGame}
-        >
-          Start
-        </button>
-      </div>
-    </div>
-  )}
-
-        {!showSetup && !waitingForReady && !gameOver && (
-  <div className="grid md:grid-cols-2 gap-6">
-    {/* Lewa kolumna: stan gry */}
-    <div className="bg-white p-4 rounded-2xl shadow">
-      <h2 className="font-semibold mb-2">Stan gry</h2>
-      <div className="grid grid-cols-2 gap-4">
-        <div className="p-3 rounded border">
-          <h3 className="text-lg">Drużyna A</h3>
-          <p className="text-2xl font-bold">{scores[0]}</p>
-          <p className="text-sm mt-1">Gracz: {curPlayerForTeam(0).name}</p>
-        </div>
-        <div className="p-3 rounded border">
-          <h3 className="text-lg">Drużyna B</h3>
-          <p className="text-2xl font-bold">{scores[1]}</p>
-          <p className="text-sm mt-1">Gracz: {curPlayerForTeam(1).name}</p>
-        </div>
-      </div>
-
-      <div className="mt-4 p-3 rounded border bg-gray-50">
-        <p className="text-sm">
-          Aktualna tura: <strong>{currentTeamTurn===0? 'Drużyna A' : 'Drużyna B'}</strong>
-        </p>
-        <p className="text-sm">
-          Aktualny gracz: <strong>{curPlayerForTeam(currentTeamTurn).name}</strong>
-        </p>
-        <p className="text-sm">
-          Czas: <strong>{timeLeft}s</strong> {running? 
-            <span className="ml-2 text-green-600">(running)</span> : 
-            <span className="ml-2 text-red-600">(stopped)</span>}
-        </p>
-      </div>
-    </div>
-
-    {/* Prawa kolumna: aktualna postać */}
-    <div className="bg-white p-4 rounded-2xl shadow">
-      <h2 className="font-semibold mb-2">Twoja postać</h2>
-      <div className="bg-gray-50 p-4 rounded-lg border text-center">
-        <p className="text-xl font-bold mb-2">{currentChar?.name}</p>
-        <p className="text-sm text-gray-600">Nie wolno używać słów:</p>
-        <ul className="flex justify-center gap-3 mt-2 text-red-600 font-semibold">
-          {currentChar?.forbidden.map((w,i) => (
-            <li key={i}>{w}</li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="flex gap-2 mt-4">
-        <button className="flex-1 px-3 py-2 bg-emerald-600 text-white rounded" onClick={handleCorrect} disabled={!running}>Poprawne (+2)</button>
-        <button className="flex-1 px-3 py-2 bg-yellow-500 text-white rounded" onClick={handleSkip} disabled={!running}>Pominięte (-1)</button>
-      </div>
-    </div>
-    <div className="flex gap-2">
-                <button className="flex-1 px-3 py-2 border rounded" onClick={toggleRunning}>{running ? 'Pauza' : 'Start/Powróć'}</button>
-                <button className="flex-1 px-3 py-2 border rounded" onClick={manualNextTurn}>Koniec tury (pomiń)</button>
-              </div>
-  </div>
-  
-)}
-
-{!showSetup && waitingForReady && !gameOver && (
-  <div className="bg-white p-4 rounded-2xl shadow flex flex-col items-center justify-center mt-6">
-    <h2 className="font-semibold mb-4 text-center">
-      Podpowiada teraz: <span className="text-lg font-bold">{curPlayerForTeam(currentTeamTurn).name}</span>
-    </h2>
-    <button className="px-6 py-3 bg-indigo-600 text-white rounded" onClick={markReady}>Gotowy</button>
-  </div>
-)}
-
-{!showSetup && gameOver && (
-  <div className="bg-white p-6 rounded-2xl shadow flex flex-col items-center justify-center mt-6">
-    <h2 className="font-semibold mb-4 text-center text-2xl">Koniec gry</h2>
-    <div className="grid grid-cols-2 gap-6 w-full max-w-md mb-6">
-      <div className="p-4 rounded border bg-gray-50 text-center">
-        <h3 className="text-lg font-semibold mb-2">Drużyna A</h3>
-        <p className="text-3xl font-bold">{scores[0]}</p>
-        <ul className="mt-2 text-sm">
-          {team0.map((p, i) => <li key={i}>{p.name}</li>)}
-        </ul>
-      </div>
-      <div className="p-4 rounded border bg-gray-50 text-center">
-        <h3 className="text-lg font-semibold mb-2">Drużyna B</h3>
-        <p className="text-3xl font-bold">{scores[1]}</p>
-        <ul className="mt-2 text-sm">
-          {team1.map((p, i) => <li key={i}>{p.name}</li>)}
-        </ul>
-      </div>
-    </div>
-    <button className="px-6 py-3 bg-indigo-600 text-white rounded" onClick={backToSetup}>Powrót do ustawień</button>
-  </div>
-)}
-
-{!showSetup && (waitingForReady || gameOver) && (
-  <section className="mt-6 bg-white p-4 rounded-2xl shadow">
-    <h2 className="font-semibold mb-2">Historia akcji</h2>
-    <div className="max-h-48 overflow-auto text-sm">
-      {history.length===0 ? <p className="text-gray-500">Brak akcji jeszcze.</p> : (
-        <ul className="space-y-1">
-          {history.slice().reverse().map((h, i) => (
-            <li key={i} className="border-b py-1">
-              {h.type==='correct' && (<span>+2: Drużyna {h.team===0? 'A' : 'B'} — <strong>{h.character.name}</strong></span>)}
-              {h.type==='skip' && (<span>-1: Drużyna {h.team===0? 'A' : 'B'} — pominięte <strong>{h.character.name}</strong></span>)}
-              {h.type==='round_end' && (<span>~ Koniec rundy dla drużyny {h.team===0? 'A' : 'B'}</span>)}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  </section>
-)}
-      </div>
-    </div>
-  );
+  return <main>
+    <header>
+      <img src={Logo} alt="" />
+      <h1>Zgadnij <span>postać!</span></h1>
+    </header>
+    {game ? <Match game={game} send={send} back={back}
+      replay={() => setGame(newGame(game.deck, game.teams, seconds))} />
+      : <Setup {...{ players, setPlayers, seconds, setSeconds }} start={teams => setGame(newGame(unused, teams, seconds))} />}
+    {!game && <footer>Jedno urządzenie · Dwie drużyny · {names.length} postaci</footer>}
+  </main>
 }
