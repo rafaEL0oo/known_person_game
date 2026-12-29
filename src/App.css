@@ -102,3 +102,12 @@ header img { border-radius: 50%; border: 2px solid; box-shadow: 3px 4px var(--in
   main:has(.match) { padding-top: 12px; }
   main:has(.match) header { display: none; }
 }
+
+.more-games {
+  display: flex; align-items: center; gap: 9px; width: fit-content;
+  min-height: 44px; margin: 0 auto 18px; padding: 8px 16px;
+  font-size: 15px; font-weight: 700; text-decoration: none; border-radius: 14px;
+  color: var(--ink); background: white; border: 2px solid; box-shadow: 0 3px var(--ink);
+}
+.more-games:hover { background: #fff0bf; }
+.more-games:active { transform: translateY(2px); box-shadow: none; }
